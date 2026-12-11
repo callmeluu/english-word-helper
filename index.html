@@ -1,0 +1,1620 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <!-- 防止外部词典音频接口因 Referer 校验返回 403 -->
+    <meta name="referrer" content="no-referrer">
+    <title>💡 词汇听写发音助手</title>
+    <!-- 引入 Inter 字体，兼顾清晰的中英文显示 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', '"PingFang SC"', '"Hiragino Sans GB"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+                    }
+                }
+            }
+        };
+    </script>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-50 via-teal-50/40 to-sky-50 text-slate-800 font-sans antialiased selection:bg-teal-200 selection:text-teal-900">
+
+    <!--
+        复用的单实例原生 HTML5 音频播放器（解决 iOS WKWebView 限制的关键）：
+        1. playsinline / webkit-playsinline 防止 iPhone 弹出全屏播放器
+        2. 始终复用同一个 audio DOM 节点，保证用户点击一次后自动连读也能持续出声
+    -->
+    <audio id="audioPlayer" playsinline webkit-playsinline preload="none" class="hidden"></audio>
+
+    <!-- 页面主容器 -->
+    <div class="max-w-3xl mx-auto px-4 py-5 sm:px-6 sm:py-8 pb-24">
+
+        <!-- 顶部标题与控制卡片 -->
+        <header class="bg-white/95 backdrop-blur-md rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-6 mb-4">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div class="flex items-center gap-2.5">
+                    <span class="inline-flex items-center justify-center w-10 h-10 rounded-2xl bg-teal-100 text-xl shadow-inner shrink-0" aria-hidden="true">💡</span>
+                    <div>
+                        <h1 class="text-lg sm:text-2xl font-bold tracking-tight text-slate-900">听写词汇发音板</h1>
+                        <p class="text-xs sm:text-sm text-slate-500 mt-0.5">支持随时粘贴换词 · 轻点卡片真人发音</p>
+                    </div>
+                </div>
+
+                <!-- 右侧：进度统计 + 导入新词 + 一键测音 -->
+                <div class="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                    <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-teal-50 border border-teal-100 text-teal-800 text-xs sm:text-sm font-semibold">
+                        <span>已报读</span>
+                        <span id="progressCount" class="text-teal-600 font-bold">0</span>
+                        <span class="text-teal-400">/</span>
+                        <span id="totalCount">10</span>
+                    </div>
+                    <button id="btnOpenImport" type="button"
+                        class="inline-flex items-center gap-1 px-3.5 py-2 rounded-2xl bg-teal-600 text-white hover:bg-teal-700 active:scale-95 text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer">
+                        <span aria-hidden="true">📝</span>
+                        <span id="textOpenImport">导入新词</span>
+                    </button>
+                    <button id="btnTestSound" type="button"
+                        class="inline-flex items-center gap-1 px-3 py-2 rounded-2xl bg-sky-50 border border-sky-200/80 text-sky-700 hover:bg-sky-100 active:scale-95 text-xs sm:text-sm font-semibold transition-all cursor-pointer">
+                        <span aria-hidden="true">🔊</span>
+                        <span>测试声音</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 语音参数控制栏 -->
+            <div class="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                <!-- 口音切换（美音 / 英音） -->
+                <div class="inline-flex rounded-2xl bg-slate-100 p-1" role="group" aria-label="发音口音选择">
+                    <button id="btnAccentUS" type="button"
+                        class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all bg-white text-teal-700 shadow-sm cursor-pointer">
+                        美音 US
+                    </button>
+                    <button id="btnAccentGB" type="button"
+                        class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-500 hover:text-slate-700 cursor-pointer">
+                        英音 UK
+                    </button>
+                </div>
+
+                <!-- 语速切换（慢速 / 正常） -->
+                <div class="inline-flex rounded-2xl bg-slate-100 p-1" role="group" aria-label="朗读语速选择">
+                    <button id="btnSpeedSlow" type="button"
+                        class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-500 hover:text-slate-700 cursor-pointer">
+                        慢速
+                    </button>
+                    <button id="btnSpeedNormal" type="button"
+                        class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all bg-white text-teal-700 shadow-sm cursor-pointer">
+                        正常
+                    </button>
+                </div>
+
+                <!-- 发音引擎切换（遇到网络或环境差异时可手动切源） -->
+                <div class="inline-flex rounded-2xl bg-slate-100 p-1" role="group" aria-label="发音引擎选择">
+                    <button id="btnEngineYoudao" type="button"
+                        class="px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all bg-white text-teal-700 shadow-sm cursor-pointer">
+                        词典真人
+                    </button>
+                    <button id="btnEngineBackup" type="button"
+                        class="px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all text-slate-500 hover:text-slate-700 cursor-pointer">
+                        备用在线
+                    </button>
+                    <button id="btnEngineSpeech" type="button"
+                        class="px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all text-slate-500 hover:text-slate-700 cursor-pointer">
+                        系统语音
+                    </button>
+                </div>
+            </div>
+
+            <!-- 听写操作按钮栏 -->
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+                <!-- 隐藏英文拼写开关（防偷看 / 孩子自测） -->
+                <button id="btnToggleMask" type="button"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200/80 active:scale-95 transition-all cursor-pointer">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+                    </svg>
+                    <span id="textMask">隐藏英文</span>
+                </button>
+
+                <!-- 随机打乱顺序 -->
+                <button id="btnShuffle" type="button"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200/80 active:scale-95 transition-all cursor-pointer">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    <span>打乱顺序</span>
+                </button>
+
+                <!-- 自动连续听写按钮 -->
+                <button id="btnAutoPlay" type="button"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-semibold bg-teal-600 text-white hover:bg-teal-700 active:scale-95 shadow-sm transition-all cursor-pointer">
+                    <svg id="iconAutoPlay" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M8 5v14l11-7z"/>
+                    </svg>
+                    <span id="textAutoPlay">自动连读</span>
+                </button>
+            </div>
+
+            <!-- 筛选栏与重置按钮 -->
+            <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2">
+                    <button id="btnFilterAll" type="button"
+                        class="px-3 py-1.5 rounded-xl font-semibold bg-slate-800 text-white transition-all cursor-pointer">
+                        全部单词 (<span id="filterAllCount">10</span>)
+                    </button>
+                    <button id="btnFilterStarred" type="button"
+                        class="px-3 py-1.5 rounded-xl font-semibold bg-amber-50 text-amber-700 border border-amber-200/70 hover:bg-amber-100 transition-all cursor-pointer">
+                        ⭐ 易错重听 (<span id="starredCount">0</span>)
+                    </button>
+                </div>
+
+                <button id="btnReset" type="button"
+                    class="px-2.5 py-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 font-medium transition-all cursor-pointer">
+                    重置计数
+                </button>
+            </div>
+        </header>
+
+        <!--
+            导入新词表内嵌展开面板（专为 iPhone Gemini App 内置网页优化）：
+            相比 fixed 全屏弹窗，内嵌卡片在 iOS 弹起软键盘时不会错位、不会被 iframe 裁切，长按粘贴极顺畅
+        -->
+        <section id="importPanel" class="hidden mb-4 bg-white rounded-3xl shadow-md border-2 border-teal-500/70 overflow-hidden" aria-labelledby="importPanelTitle">
+            <!-- 面板标题栏 -->
+            <div class="px-5 py-3.5 bg-teal-50/80 border-b border-teal-100 flex items-center justify-between gap-3">
+                <div>
+                    <h2 id="importPanelTitle" class="text-base font-bold text-slate-900 flex items-center gap-1.5">
+                        <span aria-hidden="true">📝</span>
+                        <span>导入新听写词表</span>
+                    </h2>
+                    <p class="text-xs text-slate-500 mt-0.5">直接粘贴今天的新词，确认后立即替换当前列表（不保留旧词表）</p>
+                </div>
+                <button id="btnCloseImport" type="button"
+                    class="w-9 h-9 rounded-2xl bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-700 border border-slate-200/80 flex items-center justify-center font-bold transition-all cursor-pointer shrink-0"
+                    aria-label="收起导入面板">
+                    ✕
+                </button>
+            </div>
+
+            <!-- 面板主体 -->
+            <div class="p-4 sm:p-5 space-y-3.5">
+                <!-- 格式示例提示 -->
+                <div class="rounded-2xl bg-slate-50 border border-slate-200/80 p-3 text-xs text-slate-600 space-y-1">
+                    <p class="font-semibold text-slate-800">✨ 支持任意常见格式（每行一个词，或用逗号隔开）：</p>
+                    <p class="leading-relaxed">
+                        • <code class="bg-white px-1.5 py-0.5 rounded-md border border-slate-200 text-teal-800">planet，n.，行星</code><br>
+                        • <code class="bg-white px-1.5 py-0.5 rounded-md border border-slate-200 text-teal-800">explore v. 探索</code> 或 <code class="bg-white px-1.5 py-0.5 rounded-md border border-slate-200 text-teal-800">astronaut 宇航员</code><br>
+                        • 只粘贴纯英文单词或带序号列表（如 <code class="bg-white px-1.5 py-0.5 rounded-md border border-slate-200 text-teal-800">1. gravity</code>）均可自动识别
+                    </p>
+                </div>
+
+                <!-- 识别数量 + 快捷操作 -->
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span id="importCountBadge" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 text-slate-600 font-semibold">
+                        等待粘贴单词...
+                    </span>
+                    <div class="flex items-center gap-2">
+                        <button id="btnFillSample" type="button"
+                            class="px-3 py-1.5 rounded-xl text-teal-700 bg-teal-50 hover:bg-teal-100 font-semibold transition-all cursor-pointer">
+                            填入示例试试
+                        </button>
+                        <button id="btnClearImport" type="button"
+                            class="px-3 py-1.5 rounded-xl text-slate-500 bg-slate-100 hover:bg-slate-200 font-semibold transition-all cursor-pointer">
+                            清空
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 多行输入框（text-base = 16px，避免 iOS 聚焦自动缩放页面） -->
+                <textarea id="importTextarea" rows="6"
+                    placeholder="请长按此处粘贴今天要听写的单词列表，例如：&#10;planet，n.，行星&#10;gravity，n.，重力&#10;explore，v.，探索&#10;astronaut 宇航员"
+                    class="w-full rounded-2xl border border-slate-300 bg-slate-50/50 focus:bg-white focus:border-teal-500 focus:ring-2 focus:ring-teal-400/30 p-3.5 text-base leading-relaxed text-slate-800 placeholder:text-slate-400 outline-none resize-y transition-all"></textarea>
+
+                <!-- 实时解析预览区 -->
+                <div id="importPreviewBox" class="hidden rounded-2xl bg-teal-50/40 border border-teal-200/70 p-3">
+                    <p class="text-xs font-semibold text-teal-800 mb-2">解析预览（确认无误后点下方绿色按钮）：</p>
+                    <div id="importPreviewList" class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto"></div>
+                </div>
+
+                <!-- 底部确认按钮栏 -->
+                <div class="pt-1 flex items-center justify-end gap-2.5">
+                    <button id="btnCancelImport" type="button"
+                        class="px-4 py-2.5 rounded-2xl text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 active:scale-95 transition-all cursor-pointer">
+                        取消
+                    </button>
+                    <button id="btnConfirmImport" type="button" disabled
+                        class="flex-1 sm:flex-none px-5 py-2.5 rounded-2xl text-sm font-bold text-white bg-teal-600 hover:bg-teal-700 active:scale-95 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer">
+                        替换词表并开始听写
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 实时音频诊断/状态反馈条（默认隐藏，测试声音或遇到播放异常时显示） -->
+        <div id="diagnosticBanner" class="hidden mb-4 rounded-2xl px-4 py-3 text-xs sm:text-sm border flex items-start justify-between gap-3">
+            <div class="flex items-start gap-2">
+                <span id="diagnosticIcon" class="text-base leading-none mt-0.5">ℹ️</span>
+                <p id="diagnosticText" class="leading-relaxed"></p>
+            </div>
+            <button id="btnCloseDiag" type="button" class="shrink-0 opacity-60 hover:opacity-100 px-1 font-bold cursor-pointer" aria-label="关闭提示">✕</button>
+        </div>
+
+        <!-- 自动连读状态条（仅在自动连读时显示） -->
+        <div id="autoPlayBanner" class="hidden mb-4 bg-teal-600 text-white rounded-2xl px-4 py-3 shadow-md flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 text-xs sm:text-sm font-medium">
+                <span class="relative flex h-3 w-3 shrink-0">
+                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-200 opacity-75"></span>
+                    <span class="relative inline-flex rounded-full h-3 w-3 bg-white"></span>
+                </span>
+                <span id="autoPlayStatus">正在自动报听写（每个词读 2 遍，留出书写时间）...</span>
+            </div>
+            <button id="btnStopAutoBanner" type="button"
+                class="shrink-0 px-3 py-1 rounded-xl bg-white/20 hover:bg-white/30 text-xs font-semibold transition-all cursor-pointer">
+                停止
+            </button>
+        </div>
+
+        <!-- 单词卡片列表网格 -->
+        <main id="wordGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3.5" aria-live="polite">
+            <!-- 由 JavaScript 动态渲染单词卡片 -->
+        </main>
+
+        <!-- 空状态提示（筛选易错词且暂无标记时） -->
+        <div id="emptyState" class="hidden bg-white/80 rounded-3xl border border-dashed border-slate-300 p-10 text-center">
+            <div class="text-4xl mb-2" aria-hidden="true">🌟</div>
+            <p class="text-slate-700 font-semibold">还没有标记易错单词</p>
+            <p class="text-slate-500 text-sm mt-1">点击卡片右上角的星星图标，即可将需要加强的单词加入“易错重听”</p>
+            <button id="btnBackToAll" type="button"
+                class="mt-4 px-4 py-2 rounded-2xl bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700 transition-all cursor-pointer">
+                查看全部单词
+            </button>
+        </div>
+
+        <!-- 苹果手机专属排查提示 -->
+        <footer class="mt-7 bg-white/75 rounded-2xl border border-slate-200/70 p-4 text-xs text-slate-500 space-y-1.5">
+            <p class="font-semibold text-slate-700">📱 iPhone 听写小贴士：</p>
+            <p>1. 每次换词只需点右上角 <strong>「📝 导入新词」</strong>，在展开的文本框里长按粘贴今天的单词列表，点绿色按钮即可替换并朗读。</p>
+            <p>2. 若点击卡片显示“正在发音”却听不见声音，请确认 <strong>iPhone 机身左侧静音键未拨至橙色静音</strong>，并按机身侧面“音量+”调大媒体音量。</p>
+            <p>3. 如果某个音源加载慢，可点上方切换 <strong>「备用在线」</strong> 或 <strong>「系统语音」</strong>。</p>
+        </footer>
+    </div>
+
+    <!-- 底部轻量消息提示 Toast -->
+    <div id="toast" role="status" aria-live="polite"
+        class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-300 bg-slate-900/90 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-2xl shadow-lg backdrop-blur-sm max-w-[90vw] text-center">
+        提示信息
+    </div>
+
+    <script>
+        /**
+         * ==========================================
+         * 1. 默认听写词汇数据定义
+         * ==========================================
+         */
+        const INITIAL_WORDS = [
+            { id: 1,  word: 'creature',   pos: 'n.', meaning: '生物',   phonetic: '/ˈkriːtʃər/',  emoji: '🐾' },
+            { id: 2,  word: 'feature',    pos: 'n.', meaning: '特征',   phonetic: '/ˈfiːtʃər/',   emoji: '✨' },
+            { id: 3,  word: 'tentacle',   pos: 'n.', meaning: '触手',   phonetic: '/ˈtentəkl/',   emoji: '🐙' },
+            { id: 4,  word: 'prey',       pos: 'n.', meaning: '猎物',   phonetic: '/preɪ/',       emoji: '🐇' },
+            { id: 5,  word: 'predator',   pos: 'n.', meaning: '捕食者', phonetic: '/ˈpredətər/',  emoji: '🦁' },
+            { id: 6,  word: 'shelter',    pos: 'n.', meaning: '庇护所', phonetic: '/ˈʃeltər/',    emoji: '⛺' },
+            { id: 7,  word: 'adapt',      pos: 'v.', meaning: '适应',   phonetic: '/əˈdæpt/',     emoji: '🦎' },
+            { id: 8,  word: 'firefly',    pos: 'n.', meaning: '萤火虫', phonetic: '/ˈfaɪərflaɪ/', emoji: '🪲' },
+            { id: 9,  word: 'hammerhead', pos: 'n.', meaning: '锤头鲨', phonetic: '/ˈhæmərhed/',  emoji: '🦈' },
+            { id: 10, word: 'stingray',   pos: 'n.', meaning: '黄貂鱼', phonetic: '/ˈstɪŋreɪ/',   emoji: '🌊' }
+        ];
+
+        /**
+         * ==========================================
+         * 2. 应用状态管理
+         * ==========================================
+         */
+        const state = {
+            words: INITIAL_WORDS.map(item => ({
+                ...item,
+                readCount: 0,      // 该词已朗读次数
+                starred: false,    // 是否标记为易错词
+                revealed: false    // 在隐藏英文模式下是否临时偷看
+            })),
+            accent: 'en-US',       // 发音口音: 'en-US' | 'en-GB'
+            speedMode: 'normal',   // 语速模式: 'normal' | 'slow'
+            engine: 'youdao',      // 发音引擎: 'youdao' | 'backup' | 'speech'
+            maskEnglish: false,    // 是否隐藏英文拼写
+            filter: 'all',         // 筛选视图: 'all' | 'starred'
+            isImportOpen: false,   // 导入面板是否展开
+            speakingId: null,      // 当前正在发音/加载的单词 ID
+            speakingPhase: 'idle', // 'idle' | 'loading' | 'playing'
+            playToken: 0,          // 播放会话令牌，防止快速连点导致旧回调污染状态
+            voices: [],            // 浏览器系统语音列表
+            isAutoPlaying: false,  // 是否处于自动连读模式
+            autoPlayTimer: null,   // 自动连读定时器
+            stallTimer: null,      // 音频加载超时兜底定时器
+            toastTimer: null       // Toast 显示定时器
+        };
+
+        // 防止 iOS WebKit 提前垃圾回收正在朗读的 SpeechSynthesisUtterance 对象
+        window.__activeUtterance = null;
+        // Web Audio Context（用于“测试声音”时的轻柔提示音检测）
+        let audioCtx = null;
+
+        /**
+         * ==========================================
+         * 3. DOM 元素缓存
+         * ==========================================
+         */
+        const dom = {
+            audioPlayer: document.getElementById('audioPlayer'),
+            wordGrid: document.getElementById('wordGrid'),
+            emptyState: document.getElementById('emptyState'),
+            progressCount: document.getElementById('progressCount'),
+            totalCount: document.getElementById('totalCount'),
+            filterAllCount: document.getElementById('filterAllCount'),
+            starredCount: document.getElementById('starredCount'),
+            diagnosticBanner: document.getElementById('diagnosticBanner'),
+            diagnosticIcon: document.getElementById('diagnosticIcon'),
+            diagnosticText: document.getElementById('diagnosticText'),
+            btnCloseDiag: document.getElementById('btnCloseDiag'),
+            btnOpenImport: document.getElementById('btnOpenImport'),
+            textOpenImport: document.getElementById('textOpenImport'),
+            btnTestSound: document.getElementById('btnTestSound'),
+            btnAccentUS: document.getElementById('btnAccentUS'),
+            btnAccentGB: document.getElementById('btnAccentGB'),
+            btnSpeedSlow: document.getElementById('btnSpeedSlow'),
+            btnSpeedNormal: document.getElementById('btnSpeedNormal'),
+            btnEngineYoudao: document.getElementById('btnEngineYoudao'),
+            btnEngineBackup: document.getElementById('btnEngineBackup'),
+            btnEngineSpeech: document.getElementById('btnEngineSpeech'),
+            btnToggleMask: document.getElementById('btnToggleMask'),
+            textMask: document.getElementById('textMask'),
+            btnShuffle: document.getElementById('btnShuffle'),
+            btnAutoPlay: document.getElementById('btnAutoPlay'),
+            iconAutoPlay: document.getElementById('iconAutoPlay'),
+            textAutoPlay: document.getElementById('textAutoPlay'),
+            autoPlayBanner: document.getElementById('autoPlayBanner'),
+            autoPlayStatus: document.getElementById('autoPlayStatus'),
+            btnStopAutoBanner: document.getElementById('btnStopAutoBanner'),
+            btnFilterAll: document.getElementById('btnFilterAll'),
+            btnFilterStarred: document.getElementById('btnFilterStarred'),
+            btnReset: document.getElementById('btnReset'),
+            btnBackToAll: document.getElementById('btnBackToAll'),
+            importPanel: document.getElementById('importPanel'),
+            btnCloseImport: document.getElementById('btnCloseImport'),
+            btnCancelImport: document.getElementById('btnCancelImport'),
+            btnClearImport: document.getElementById('btnClearImport'),
+            btnFillSample: document.getElementById('btnFillSample'),
+            btnConfirmImport: document.getElementById('btnConfirmImport'),
+            importTextarea: document.getElementById('importTextarea'),
+            importCountBadge: document.getElementById('importCountBadge'),
+            importPreviewBox: document.getElementById('importPreviewBox'),
+            importPreviewList: document.getElementById('importPreviewList'),
+            toast: document.getElementById('toast')
+        };
+
+        /**
+         * ==========================================
+         * 4. 词表文本智能解析器（支持多种粘贴格式）
+         * ==========================================
+         */
+
+        /**
+         * HTML 安全转义，防止特殊字符破坏卡片结构
+         * @param {string} str
+         * @returns {string}
+         */
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        // 常见英文词性正则
+        const POS_REGEX = /^(n\.|v\.|vt\.|vi\.|adj\.|adv\.|prep\.|conj\.|pron\.|num\.|art\.|int\.|aux\.|pl\.|abbr\.|phr\.|phrase)$/i;
+
+        /**
+         * 解析单行文本，提取英文单词/短语、音标、词性、中文释义
+         * @param {string} rawLine
+         * @returns {Object|null}
+         */
+        function parseSingleLine(rawLine) {
+            let line = rawLine.trim();
+            if (!line) return null;
+
+            // 去除常见行首序号与项目符号（如 1. / 1、 / (1) / - / • / 💡）
+            line = line
+                .replace(/^[\s\-•·*▪▫➤►✅⭐💡📝]+/, '')
+                .replace(/^[\(\[（【]?\d+[\)\]）】]?[\.、\s:：]+/, '')
+                .trim();
+
+            // 忽略不含英文字母的纯中文标题行（例如“💡 听写词汇：”）
+            if (!/[A-Za-z]/.test(line)) return null;
+
+            // 提取可选的音标（/.../ 或 [...]）
+            let phonetic = '';
+            const phoneticMatch = line.match(/(\/[^\/]{1,40}\/|\[[^\]]{1,40}\])/);
+            if (phoneticMatch) {
+                phonetic = phoneticMatch[1];
+                line = line.replace(phoneticMatch[0], ' ').trim();
+            }
+
+            let word = '';
+            let pos = '';
+            let meaning = '';
+
+            // 情况 1：包含明显分隔符（中英文逗号、分号、制表符、竖线）
+            if (/[，,;；\t\|]/.test(line)) {
+                const parts = line
+                    .split(/[，,;；\t\|]+/)
+                    .map(s => s.trim())
+                    .filter(Boolean);
+
+                if (parts.length > 0 && /[A-Za-z]/.test(parts[0])) {
+                    word = parts[0];
+                    const rest = parts.slice(1);
+                    if (rest.length === 1) {
+                        if (POS_REGEX.test(rest[0])) {
+                            pos = rest[0].toLowerCase();
+                        } else {
+                            meaning = rest[0];
+                        }
+                    } else if (rest.length >= 2) {
+                        if (POS_REGEX.test(rest[0])) {
+                            pos = rest[0].toLowerCase();
+                            meaning = rest.slice(1).join('，');
+                        } else {
+                            meaning = rest.join('，');
+                        }
+                    }
+                }
+            } else {
+                // 情况 2：空格分隔（例如 "adapt v. 适应"、"take off 起飞"、"firefly 萤火虫"、"hello"）
+                const tokens = line.split(/\s+/).filter(Boolean);
+                const wordTokens = [];
+                let cursor = 0;
+
+                while (cursor < tokens.length) {
+                    const tk = tokens[cursor];
+                    if (POS_REGEX.test(tk)) break;
+                    if (/[\u4e00-\u9fa5]/.test(tk)) break;
+
+                    // 处理粘连写法（如 "planet:行星" 或 "planet-行星"）
+                    const stickyMatch = tk.match(/^([A-Za-z][A-Za-z'\-\.]*)[:：\-—]+([\u4e00-\u9fa5].*)$/);
+                    if (stickyMatch) {
+                        wordTokens.push(stickyMatch[1]);
+                        tokens[cursor] = stickyMatch[2];
+                        break;
+                    }
+                    if (/^[A-Za-z][A-Za-z'\-]*$/.test(tk)) {
+                        wordTokens.push(tk);
+                        cursor += 1;
+                    } else {
+                        break;
+                    }
+                }
+
+                word = wordTokens.join(' ').trim();
+
+                if (cursor < tokens.length && POS_REGEX.test(tokens[cursor])) {
+                    pos = tokens[cursor].toLowerCase();
+                    cursor += 1;
+                }
+
+                if (cursor < tokens.length) {
+                    meaning = tokens.slice(cursor).join(' ').replace(/^[:：\-—]+/, '').trim();
+                }
+            }
+
+            // 清理单词首尾多余标点
+            word = word.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '').trim();
+            if (!word) return null;
+
+            return { word, pos, meaning, phonetic };
+        }
+
+        /**
+         * 解析整段粘贴文本为标准单词数组
+         * 支持单行多个纯英文单词用逗号/分号隔开（如 "apple, banana, orange"）
+         * @param {string} rawText
+         * @returns {Array<Object>}
+         */
+        function parseWordListText(rawText) {
+            if (!rawText || !rawText.trim()) return [];
+            const lines = rawText.split(/\r?\n/);
+            const parsed = [];
+            let nextId = 1;
+
+            for (const rawLine of lines) {
+                const trimmed = rawLine.trim();
+                if (!trimmed) continue;
+
+                // 特判：一整行都是纯英文单词加逗号/分号（不含中文、不含词性）时拆成多个词
+                const hasChinese = /[\u4e00-\u9fa5]/.test(trimmed);
+                const commaParts = trimmed.split(/[，,;；]+/).map(s => s.trim()).filter(Boolean);
+                const isPureEnglishList = !hasChinese && commaParts.length >= 2 &&
+                    commaParts.every(p => /^[A-Za-z][A-Za-z'\-\s]*$/.test(p) && !POS_REGEX.test(p));
+
+                if (isPureEnglishList) {
+                    for (const itemWord of commaParts) {
+                        parsed.push({
+                            id: nextId++,
+                            word: itemWord,
+                            pos: '',
+                            meaning: '',
+                            phonetic: '',
+                            emoji: '',
+                            readCount: 0,
+                            starred: false,
+                            revealed: false
+                        });
+                    }
+                    continue;
+                }
+
+                const entry = parseSingleLine(trimmed);
+                if (entry) {
+                    parsed.push({
+                        id: nextId++,
+                        word: entry.word,
+                        pos: entry.pos,
+                        meaning: entry.meaning,
+                        phonetic: entry.phonetic,
+                        emoji: '',
+                        readCount: 0,
+                        starred: false,
+                        revealed: false
+                    });
+                }
+            }
+
+            return parsed;
+        }
+
+        /**
+         * 根据词性返回对应颜色样式
+         * @param {string} pos
+         * @returns {string}
+         */
+        function getPosBadgeClass(pos) {
+            const p = (pos || '').toLowerCase();
+            if (p.startsWith('v')) return 'bg-indigo-50 text-indigo-600';
+            if (p.startsWith('adj') || p.startsWith('adv')) return 'bg-purple-50 text-purple-700';
+            if (p.startsWith('n')) return 'bg-sky-50 text-sky-700';
+            return 'bg-teal-50 text-teal-700';
+        }
+
+        /**
+         * ==========================================
+         * 5. iOS 兼容三层发音引擎（词典真人 -> 备用在线 -> 系统语音）
+         * ==========================================
+         */
+
+        /**
+         * 生成在线真人词典 MP3 音频地址
+         * @param {string} word - 英文单词或短语
+         * @param {string} engine - 'youdao' | 'backup'
+         * @param {string} accent - 'en-US' | 'en-GB'
+         * @returns {string}
+         */
+        function buildAudioUrl(word, engine, accent) {
+            const encoded = encodeURIComponent(word.trim());
+            if (engine === 'youdao') {
+                // 有道词典真人发音：type=2 美音，type=1 英音
+                const type = accent === 'en-GB' ? 1 : 2;
+                return `https://dict.youdao.com/dictvoice?audio=${encoded}&type=${type}`;
+            }
+            // 备用在线发音源（Google TTS，支持美音/英音）
+            return `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${accent}&q=${encoded}`;
+        }
+
+        /**
+         * 获取当前语速数值
+         * @param {boolean} isSpeechApi
+         * @returns {number}
+         */
+        function getPlaybackRate(isSpeechApi = false) {
+            if (isSpeechApi) {
+                return state.speedMode === 'slow' ? 0.62 : 0.88;
+            }
+            return state.speedMode === 'slow' ? 0.72 : 1.0;
+        }
+
+        /**
+         * 强制应用倍速且保持原音调不失真（修复 iOS 切源后倍速重置问题）
+         */
+        function applyAudioRate() {
+            const player = dom.audioPlayer;
+            const rate = getPlaybackRate(false);
+            try {
+                player.defaultPlaybackRate = rate;
+                player.playbackRate = rate;
+                if ('preservesPitch' in player) player.preservesPitch = true;
+                if ('webkitPreservesPitch' in player) player.webkitPreservesPitch = true;
+            } catch (e) {
+                // 忽略不支持该属性的旧浏览器
+            }
+        }
+
+        /**
+         * 停止当前正在播放的所有音频（MP3 和系统语音）
+         */
+        function stopCurrentPlayback() {
+            clearTimeout(state.stallTimer);
+            state.stallTimer = null;
+
+            try {
+                const player = dom.audioPlayer;
+                player.onended = null;
+                player.onerror = null;
+                player.onplaying = null;
+                player.onloadedmetadata = null;
+                player.pause();
+            } catch (e) {}
+
+            try {
+                if ('speechSynthesis' in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
+                    window.speechSynthesis.cancel();
+                }
+            } catch (e) {}
+        }
+
+        /**
+         * 使用 HTML5 <audio> 播放词典 MP3（支持自动降级到备用源或系统语音）
+         * 关键点：在用户 click 回调中同步调用 player.play()，确保通过 iPhone WKWebView 权限校验
+         *
+         * @param {Object} wordObj - 单词对象
+         * @param {string} engineName - 当前尝试的引擎 ('youdao' | 'backup')
+         * @param {number} token - 当前播放令牌
+         * @param {Object} options - { onEnd, onPlaying }
+         * @param {Array<string>} fallbackQueue - 剩余自动降级队列
+         */
+        function playViaHtmlAudio(wordObj, engineName, token, options, fallbackQueue) {
+            const player = dom.audioPlayer;
+            const url = buildAudioUrl(wordObj.word, engineName, state.accent);
+
+            player.onended = null;
+            player.onerror = null;
+            player.onplaying = null;
+            player.onloadedmetadata = null;
+
+            let settled = false;
+
+            const tryFallback = (reason) => {
+                if (settled || state.playToken !== token) return;
+                settled = true;
+                clearTimeout(state.stallTimer);
+
+                if (fallbackQueue.length > 0) {
+                    const nextEngine = fallbackQueue.shift();
+                    console.warn(`[${engineName}] 播放受阻(${reason})，自动切换至 [${nextEngine}]`);
+                    if (nextEngine === 'speech') {
+                        playViaSpeechApi(wordObj, token, options);
+                    } else {
+                        playViaHtmlAudio(wordObj, nextEngine, token, options, fallbackQueue);
+                    }
+                } else {
+                    state.speakingId = null;
+                    state.speakingPhase = 'idle';
+                    updateCardStatesOnly();
+                    showDiagnostic(
+                        'warning',
+                        '当前网络环境下在线词典音频暂时无法加载，已尝试切换备用引擎。建议检查网络或切换「备用在线 / 系统语音」。'
+                    );
+                    if (typeof options.onEnd === 'function') options.onEnd();
+                }
+            };
+
+            player.onloadedmetadata = () => {
+                if (state.playToken !== token) return;
+                applyAudioRate();
+            };
+
+            player.onplaying = () => {
+                if (state.playToken !== token) return;
+                clearTimeout(state.stallTimer);
+                applyAudioRate();
+                state.speakingPhase = 'playing';
+                updateCardStatesOnly();
+                if (typeof options.onPlaying === 'function') {
+                    options.onPlaying(engineName);
+                }
+            };
+
+            player.onended = () => {
+                if (settled || state.playToken !== token) return;
+                settled = true;
+                clearTimeout(state.stallTimer);
+                state.speakingId = null;
+                state.speakingPhase = 'idle';
+                updateCardStatesOnly();
+                if (typeof options.onEnd === 'function') {
+                    options.onEnd();
+                }
+            };
+
+            player.onerror = () => {
+                tryFallback('audio_error');
+            };
+
+            try {
+                player.src = url;
+                applyAudioRate();
+                player.load();
+                const playPromise = player.play();
+
+                if (playPromise && typeof playPromise.catch === 'function') {
+                    playPromise.catch((err) => {
+                        if (err && err.name === 'AbortError') return;
+                        tryFallback(err ? err.name : 'play_rejected');
+                    });
+                }
+
+                // 若 3.5 秒内仍未开始播放，自动切换下一个备用音源
+                state.stallTimer = setTimeout(() => {
+                    if (state.playToken === token && state.speakingPhase === 'loading') {
+                        tryFallback('timeout');
+                    }
+                }, 3500);
+            } catch (err) {
+                tryFallback('exception');
+            }
+        }
+
+        /**
+         * 加载浏览器系统语音列表（备用引擎）
+         */
+        function loadVoices() {
+            try {
+                if (!('speechSynthesis' in window)) return;
+                const available = window.speechSynthesis.getVoices();
+                if (available && available.length > 0) {
+                    state.voices = available;
+                }
+            } catch (err) {}
+        }
+
+        /**
+         * 挑选较自然的英语系统语音
+         * @param {string} targetLang
+         * @returns {SpeechSynthesisVoice|null}
+         */
+        function pickBestVoice(targetLang) {
+            if (!state.voices.length) loadVoices();
+            const langLower = targetLang.toLowerCase();
+            const exactMatches = state.voices.filter(v =>
+                v.lang && v.lang.toLowerCase().replace('_', '-') === langLower
+            );
+            const preferred = ['Samantha', 'Google US English', 'Daniel', 'Alex', 'Aria', 'Natural'];
+            for (const key of preferred) {
+                const hit = exactMatches.find(v => v.name && v.name.includes(key));
+                if (hit) return hit;
+            }
+            if (exactMatches.length > 0) return exactMatches[0];
+            return state.voices.find(v => v.lang && v.lang.toLowerCase().startsWith('en')) || null;
+        }
+
+        /**
+         * Web Speech API 朗读（作为第 3 层兜底引擎）
+         */
+        function playViaSpeechApi(wordObj, token, options) {
+            try {
+                if (!('speechSynthesis' in window)) {
+                    state.speakingId = null;
+                    state.speakingPhase = 'idle';
+                    updateCardStatesOnly();
+                    showDiagnostic('warning', '当前内置浏览器不支持系统语音，请切换回「词典真人」模式。');
+                    if (typeof options.onEnd === 'function') options.onEnd();
+                    return;
+                }
+
+                const synth = window.speechSynthesis;
+                if (synth.paused) synth.resume();
+
+                const utterance = new SpeechSynthesisUtterance(wordObj.word);
+                utterance.lang = state.accent;
+                utterance.rate = getPlaybackRate(true);
+                utterance.pitch = 1.0;
+                utterance.volume = 1.0;
+
+                const voice = pickBestVoice(state.accent);
+                if (voice) utterance.voice = voice;
+
+                window.__activeUtterance = utterance;
+
+                let finished = false;
+                const finish = () => {
+                    if (finished || state.playToken !== token) return;
+                    finished = true;
+                    clearTimeout(state.stallTimer);
+                    state.speakingId = null;
+                    state.speakingPhase = 'idle';
+                    updateCardStatesOnly();
+                    if (typeof options.onEnd === 'function') options.onEnd();
+                };
+
+                utterance.onstart = () => {
+                    if (state.playToken !== token) return;
+                    state.speakingPhase = 'playing';
+                    updateCardStatesOnly();
+                    if (typeof options.onPlaying === 'function') options.onPlaying('speech');
+                };
+
+                utterance.onend = finish;
+                utterance.onerror = finish;
+
+                synth.speak(utterance);
+                state.stallTimer = setTimeout(finish, 2400);
+            } catch (err) {
+                state.speakingId = null;
+                state.speakingPhase = 'idle';
+                updateCardStatesOnly();
+                if (typeof options.onEnd === 'function') options.onEnd();
+            }
+        }
+
+        /**
+         * 统一朗读入口：同步触发音频，再轻量更新卡片视觉状态（不销毁 DOM，防止打断 iOS 触摸上下文）
+         * @param {Object} wordObj - 单词对象
+         * @param {Object} options - { onEnd, onPlaying, skipCount }
+         */
+        function speakWord(wordObj, options = {}) {
+            stopCurrentPlayback();
+            state.playToken += 1;
+            const currentToken = state.playToken;
+
+            if (!options.skipCount) {
+                wordObj.readCount += 1;
+            }
+
+            state.speakingId = wordObj.id;
+            state.speakingPhase = 'loading';
+
+            if (state.engine === 'youdao') {
+                playViaHtmlAudio(wordObj, 'youdao', currentToken, options, ['backup', 'speech']);
+            } else if (state.engine === 'backup') {
+                playViaHtmlAudio(wordObj, 'backup', currentToken, options, ['youdao', 'speech']);
+            } else {
+                playViaSpeechApi(wordObj, currentToken, options);
+            }
+
+            updateCardStatesOnly();
+        }
+
+        /**
+         * 播放一声轻柔的本地提示音（Web Audio API），用于“测试声音”排查硬件静音键
+         */
+        function playGentleChime() {
+            try {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContextClass) return;
+                if (!audioCtx) audioCtx = new AudioContextClass();
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(660, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.12);
+
+                gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.22);
+
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.24);
+            } catch (e) {}
+        }
+
+        /**
+         * ==========================================
+         * 6. 自动连续报听写逻辑
+         * ==========================================
+         */
+
+        function startAutoPlay() {
+            const list = getVisibleWords();
+            if (list.length === 0) {
+                showToast('当前列表没有可朗读的单词');
+                return;
+            }
+
+            state.isAutoPlaying = true;
+            updateAutoPlayUI();
+
+            let index = 0;
+            let repeatStep = 1; // 1 = 第1遍，2 = 第2遍
+
+            const playNext = () => {
+                if (!state.isAutoPlaying) return;
+
+                const currentList = getVisibleWords();
+                if (index >= currentList.length) {
+                    stopAutoPlay(true);
+                    return;
+                }
+
+                const currentWord = currentList[index];
+                dom.autoPlayStatus.textContent = `正在报读第 ${index + 1} / ${currentList.length} 个词（第 ${repeatStep} 遍）`;
+
+                const cardEl = document.getElementById(`word-card-${currentWord.id}`);
+                if (cardEl) {
+                    cardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+
+                speakWord(currentWord, {
+                    skipCount: repeatStep === 2,
+                    onEnd: () => {
+                        if (!state.isAutoPlaying) return;
+                        if (repeatStep === 1) {
+                            repeatStep = 2;
+                            state.autoPlayTimer = setTimeout(playNext, 1500);
+                        } else {
+                            repeatStep = 1;
+                            index += 1;
+                            if (index < currentList.length) {
+                                dom.autoPlayStatus.textContent = `书写时间... 即将报读第 ${index + 1} / ${currentList.length} 个词`;
+                                state.autoPlayTimer = setTimeout(playNext, 5500);
+                            } else {
+                                state.autoPlayTimer = setTimeout(() => stopAutoPlay(true), 1200);
+                            }
+                        }
+                    }
+                });
+            };
+
+            playNext();
+        }
+
+        function stopAutoPlay(completed = false) {
+            state.isAutoPlaying = false;
+            if (state.autoPlayTimer) {
+                clearTimeout(state.autoPlayTimer);
+                state.autoPlayTimer = null;
+            }
+            if (!completed) {
+                state.playToken += 1;
+                stopCurrentPlayback();
+            }
+            state.speakingId = null;
+            state.speakingPhase = 'idle';
+            updateAutoPlayUI();
+            updateCardStatesOnly();
+
+            if (completed) {
+                showToast('🎉 本轮自动听写已全部完成！');
+            }
+        }
+
+        function updateAutoPlayUI() {
+            if (state.isAutoPlaying) {
+                dom.btnAutoPlay.className = 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-semibold bg-rose-500 text-white hover:bg-rose-600 active:scale-95 shadow-sm transition-all cursor-pointer';
+                dom.iconAutoPlay.innerHTML = '<rect x="6" y="6" width="12" height="12" rx="2"/>';
+                dom.textAutoPlay.textContent = '停止连读';
+                dom.autoPlayBanner.classList.remove('hidden');
+            } else {
+                dom.btnAutoPlay.className = 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-semibold bg-teal-600 text-white hover:bg-teal-700 active:scale-95 shadow-sm transition-all cursor-pointer';
+                dom.iconAutoPlay.innerHTML = '<path d="M8 5v14l11-7z"/>';
+                dom.textAutoPlay.textContent = '自动连读';
+                dom.autoPlayBanner.classList.add('hidden');
+            }
+        }
+
+        /**
+         * ==========================================
+         * 7. 界面渲染与局部状态更新
+         * ==========================================
+         */
+
+        function getVisibleWords() {
+            if (state.filter === 'starred') {
+                return state.words.filter(w => w.starred);
+            }
+            return state.words;
+        }
+
+        function showToast(message) {
+            dom.toast.textContent = message;
+            dom.toast.classList.remove('opacity-0', 'translate-y-2');
+            dom.toast.classList.add('opacity-100', 'translate-y-0');
+
+            if (state.toastTimer) clearTimeout(state.toastTimer);
+            state.toastTimer = setTimeout(() => {
+                dom.toast.classList.remove('opacity-100', 'translate-y-0');
+                dom.toast.classList.add('opacity-0', 'translate-y-2');
+            }, 2400);
+        }
+
+        /**
+         * 显示顶部诊断提示条
+         * @param {'success'|'warning'|'info'} type
+         * @param {string} text
+         */
+        function showDiagnostic(type, text) {
+            const styles = {
+                success: 'mb-4 rounded-2xl px-4 py-3 text-xs sm:text-sm border flex items-start justify-between gap-3 bg-emerald-50 border-emerald-200 text-emerald-800',
+                warning: 'mb-4 rounded-2xl px-4 py-3 text-xs sm:text-sm border flex items-start justify-between gap-3 bg-amber-50 border-amber-200 text-amber-800',
+                info:    'mb-4 rounded-2xl px-4 py-3 text-xs sm:text-sm border flex items-start justify-between gap-3 bg-sky-50 border-sky-200 text-sky-800'
+            };
+            const icons = { success: '✅', warning: '⚠️', info: '🔊' };
+            dom.diagnosticBanner.className = styles[type] || styles.info;
+            dom.diagnosticIcon.textContent = icons[type] || 'ℹ️';
+            dom.diagnosticText.textContent = text;
+        }
+
+        function updateEngineButtonsUI() {
+            const activeClass = 'px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all bg-white text-teal-700 shadow-sm cursor-pointer';
+            const idleClass = 'px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all text-slate-500 hover:text-slate-700 cursor-pointer';
+
+            dom.btnEngineYoudao.className = state.engine === 'youdao' ? activeClass : idleClass;
+            dom.btnEngineBackup.className = state.engine === 'backup' ? activeClass : idleClass;
+            dom.btnEngineSpeech.className = state.engine === 'speech' ? activeClass : idleClass;
+        }
+
+        function updateCardStatesOnly() {
+            const readDoneCount = state.words.filter(w => w.readCount > 0).length;
+            const starredTotal = state.words.filter(w => w.starred).length;
+            dom.progressCount.textContent = readDoneCount;
+            dom.totalCount.textContent = state.words.length;
+            dom.filterAllCount.textContent = state.words.length;
+            dom.starredCount.textContent = starredTotal;
+
+            state.words.forEach(item => {
+                const card = document.getElementById(`word-card-${item.id}`);
+                if (!card) return;
+
+                const isActive = state.speakingId === item.id;
+                const isRead = item.readCount > 0;
+
+                const baseCardClass = 'word-card group relative select-none cursor-pointer rounded-3xl border p-4 sm:p-5 transition-all duration-200 active:scale-[0.98]';
+                if (isActive) {
+                    card.className = `${baseCardClass} bg-teal-50/95 border-teal-500 ring-2 ring-teal-400/40 shadow-md -translate-y-0.5`;
+                } else if (isRead) {
+                    card.className = `${baseCardClass} bg-white border-emerald-200 hover:border-teal-300 shadow-sm hover:shadow-md`;
+                } else {
+                    card.className = `${baseCardClass} bg-white border-slate-200/80 hover:border-teal-300 shadow-sm hover:shadow-md`;
+                }
+
+                const speakerEl = card.querySelector('.speaker-badge');
+                if (speakerEl) {
+                    speakerEl.className = `speaker-badge w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-200 ${
+                        isActive
+                            ? 'bg-teal-600 text-white scale-110 shadow-md animate-pulse'
+                            : 'bg-teal-50 text-teal-600 group-hover:bg-teal-600 group-hover:text-white'
+                    }`;
+                }
+
+                const statusEl = card.querySelector('.status-text');
+                if (statusEl) {
+                    if (isActive) {
+                        statusEl.className = 'status-text text-teal-600 font-semibold';
+                        statusEl.textContent = state.speakingPhase === 'loading' ? '⏳ 加载发音中...' : '🔊 正在发音...';
+                    } else {
+                        statusEl.className = 'status-text text-slate-400';
+                        statusEl.textContent = '轻点卡片听发音';
+                    }
+                }
+
+                const countEl = card.querySelector('.read-badge');
+                if (countEl) {
+                    if (isRead) {
+                        countEl.className = 'read-badge inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold';
+                        countEl.textContent = `✓ 已读 ${item.readCount} 次`;
+                    } else {
+                        countEl.className = 'read-badge text-slate-300 font-medium';
+                        countEl.textContent = '未报读';
+                    }
+                }
+            });
+        }
+
+        function renderFullList() {
+            const visibleWords = getVisibleWords();
+            const readDoneCount = state.words.filter(w => w.readCount > 0).length;
+            const starredTotal = state.words.filter(w => w.starred).length;
+
+            dom.progressCount.textContent = readDoneCount;
+            dom.totalCount.textContent = state.words.length;
+            dom.filterAllCount.textContent = state.words.length;
+            dom.starredCount.textContent = starredTotal;
+
+            if (state.filter === 'all') {
+                dom.btnFilterAll.className = 'px-3 py-1.5 rounded-xl font-semibold bg-slate-800 text-white transition-all cursor-pointer';
+                dom.btnFilterStarred.className = 'px-3 py-1.5 rounded-xl font-semibold bg-amber-50 text-amber-700 border border-amber-200/70 hover:bg-amber-100 transition-all cursor-pointer';
+            } else {
+                dom.btnFilterAll.className = 'px-3 py-1.5 rounded-xl font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all cursor-pointer';
+                dom.btnFilterStarred.className = 'px-3 py-1.5 rounded-xl font-semibold bg-amber-500 text-white shadow-sm transition-all cursor-pointer';
+            }
+
+            if (visibleWords.length === 0) {
+                dom.wordGrid.innerHTML = '';
+                dom.emptyState.classList.remove('hidden');
+                return;
+            }
+            dom.emptyState.classList.add('hidden');
+
+            dom.wordGrid.innerHTML = visibleWords.map((item, idx) => {
+                const showEnglish = !state.maskEnglish || item.revealed;
+                const safeWord = escapeHtml(item.word);
+                const safeMeaning = escapeHtml(item.meaning);
+                const safePos = escapeHtml(item.pos);
+                const safePhonetic = escapeHtml(item.phonetic);
+                const initialLetter = escapeHtml((item.word.charAt(0) || '?').toUpperCase());
+                const avatarHtml = item.emoji
+                    ? `<span aria-hidden="true">${item.emoji}</span>`
+                    : (showEnglish
+                        ? `<span aria-hidden="true" class="text-lg font-extrabold text-teal-700">${initialLetter}</span>`
+                        : `<span aria-hidden="true" class="text-xl">🔤</span>`);
+
+                return `
+                    <article
+                        id="word-card-${item.id}"
+                        data-word-id="${item.id}"
+                        role="button"
+                        tabindex="0"
+                        aria-label="点击朗读单词 ${safeWord}${safeMeaning ? `，中文意思：${safeMeaning}` : ''}"
+                        class="word-card group relative select-none cursor-pointer rounded-3xl border p-4 sm:p-5 transition-all duration-200 active:scale-[0.98] bg-white border-slate-200/80 shadow-sm"
+                    >
+                        <div class="flex items-start justify-between gap-3">
+                            <!-- 左侧：序号 + 单词主体信息 -->
+                            <div class="flex items-start gap-3 min-w-0 flex-1">
+                                <div class="relative shrink-0 w-12 h-12 rounded-2xl ${item.emoji ? 'bg-slate-50 border-slate-100' : 'bg-teal-50/70 border-teal-100/80'} border flex items-center justify-center text-2xl shadow-inner">
+                                    ${avatarHtml}
+                                    <span class="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-slate-800 text-white text-[10px] font-bold flex items-center justify-center shadow-sm">
+                                        ${idx + 1}
+                                    </span>
+                                </div>
+
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex items-center gap-2 flex-wrap">
+                                        ${showEnglish
+                                            ? `<h2 class="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 break-words leading-tight">${safeWord}</h2>`
+                                            : `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-slate-100 text-slate-400 text-sm font-semibold tracking-widest">••••••</span>`
+                                        }
+                                    </div>
+
+                                    ${(showEnglish && safePhonetic) ? `
+                                        <div class="mt-0.5 min-h-[1.25rem] flex items-center">
+                                            <span class="text-xs font-medium text-slate-400">${safePhonetic}</span>
+                                        </div>
+                                    ` : (!showEnglish ? `
+                                        <div class="mt-0.5 min-h-[1.25rem] flex items-center">
+                                            <span class="text-xs text-slate-400">共 ${item.word.length} 个字符</span>
+                                        </div>
+                                    ` : '')}
+
+                                    ${(safePos || safeMeaning) ? `
+                                        <div class="mt-2 flex items-center gap-2 flex-wrap">
+                                            ${safePos ? `
+                                                <span class="inline-flex items-center px-2 py-0.5 rounded-lg text-xs font-bold ${getPosBadgeClass(item.pos)}">
+                                                    ${safePos}
+                                                </span>
+                                            ` : ''}
+                                            ${safeMeaning ? `<span class="text-sm sm:text-base font-semibold text-slate-700">${safeMeaning}</span>` : ''}
+                                        </div>
+                                    ` : `
+                                        <div class="mt-1.5 text-xs text-slate-400">纯英文听写词</div>
+                                    `}
+                                </div>
+                            </div>
+
+                            <!-- 右侧：功能小按钮 + 喇叭图标 -->
+                            <div class="flex flex-col items-end justify-between self-stretch gap-3 shrink-0">
+                                <div class="flex items-center gap-1">
+                                    ${state.maskEnglish ? `
+                                        <button
+                                            type="button"
+                                            data-action="reveal"
+                                            data-id="${item.id}"
+                                            title="${item.revealed ? '隐藏拼写' : '偷看拼写'}"
+                                            aria-label="${item.revealed ? '隐藏拼写' : '偷看拼写'}"
+                                            class="p-2 rounded-xl text-slate-400 hover:text-teal-600 hover:bg-teal-50 transition-all cursor-pointer"
+                                        >
+                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                                <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                            </svg>
+                                        </button>
+                                    ` : ''}
+
+                                    <button
+                                        type="button"
+                                        data-action="star"
+                                        data-id="${item.id}"
+                                        title="${item.starred ? '取消易错标记' : '标记为易错词'}"
+                                        aria-label="${item.starred ? '取消易错标记' : '标记为易错词'}"
+                                        class="p-2 rounded-xl transition-all cursor-pointer ${item.starred ? 'text-amber-500 bg-amber-50' : 'text-slate-300 hover:text-amber-400 hover:bg-amber-50/60'}"
+                                    >
+                                        <svg class="w-5 h-5" fill="${item.starred ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+                                        </svg>
+                                    </button>
+                                </div>
+
+                                <div class="speaker-badge w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-200 bg-teal-50 text-teal-600">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                                    </svg>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mt-3 pt-2.5 border-t border-slate-100/90 flex items-center justify-between text-xs">
+                            <span class="status-text text-slate-400">轻点卡片听发音</span>
+                            <span class="read-badge text-slate-300 font-medium">未报读</span>
+                        </div>
+                    </article>
+                `;
+            }).join('');
+
+            updateCardStatesOnly();
+        }
+
+        /**
+         * ==========================================
+         * 8. 导入新词表内嵌面板逻辑
+         * ==========================================
+         */
+
+        function updateImportPreview() {
+            const parsed = parseWordListText(dom.importTextarea.value);
+            if (parsed.length === 0) {
+                dom.importCountBadge.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 text-slate-500 font-semibold';
+                dom.importCountBadge.textContent = dom.importTextarea.value.trim() ? '暂未识别到英文单词' : '等待粘贴单词...';
+                dom.importPreviewBox.classList.add('hidden');
+                dom.btnConfirmImport.disabled = true;
+                return;
+            }
+
+            dom.importCountBadge.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-semibold';
+            dom.importCountBadge.textContent = `✓ 已识别 ${parsed.length} 个单词`;
+            dom.btnConfirmImport.disabled = false;
+
+            dom.importPreviewBox.classList.remove('hidden');
+            dom.importPreviewList.innerHTML = parsed.map((item, idx) => `
+                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-xs text-slate-700 shadow-sm">
+                    <span class="text-slate-400 font-bold">${idx + 1}.</span>
+                    <span class="font-bold text-slate-900">${escapeHtml(item.word)}</span>
+                    ${item.pos ? `<span class="text-teal-600 font-medium">${escapeHtml(item.pos)}</span>` : ''}
+                    ${item.meaning ? `<span class="text-slate-500">${escapeHtml(item.meaning)}</span>` : ''}
+                </span>
+            `).join('');
+        }
+
+        function openImportPanel() {
+            if (state.isAutoPlaying) stopAutoPlay(false);
+            stopCurrentPlayback();
+            state.speakingId = null;
+            state.speakingPhase = 'idle';
+            updateCardStatesOnly();
+
+            state.isImportOpen = true;
+            dom.importTextarea.value = '';
+            updateImportPreview();
+            dom.importPanel.classList.remove('hidden');
+            dom.textOpenImport.textContent = '收起导入';
+
+            // 平滑滚动到导入面板并聚焦输入框
+            try {
+                dom.importPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } catch (e) {}
+            setTimeout(() => {
+                try { dom.importTextarea.focus(); } catch (e) {}
+            }, 120);
+        }
+
+        function closeImportPanel() {
+            state.isImportOpen = false;
+            dom.importPanel.classList.add('hidden');
+            dom.textOpenImport.textContent = '导入新词';
+            try { dom.importTextarea.blur(); } catch (e) {}
+        }
+
+        function toggleImportPanel() {
+            if (state.isImportOpen) {
+                closeImportPanel();
+            } else {
+                openImportPanel();
+            }
+        }
+
+        function applyImportedWords() {
+            const parsed = parseWordListText(dom.importTextarea.value);
+            if (parsed.length === 0) {
+                showToast('请先粘贴至少 1 个英文单词');
+                return;
+            }
+
+            // 直接替换为新词表，不保留旧词表
+            state.words = parsed;
+            state.filter = 'all';
+            state.speakingId = null;
+            state.speakingPhase = 'idle';
+
+            closeImportPanel();
+            renderFullList();
+            try {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            } catch (e) {}
+            showToast(`✅ 已导入 ${parsed.length} 个新单词，轻点卡片即可发音！`);
+        }
+
+        /**
+         * ==========================================
+         * 9. 所有按钮与交互事件绑定
+         * ==========================================
+         */
+        function bindEvents() {
+            // 单词卡片列表点击委托
+            dom.wordGrid.addEventListener('click', (event) => {
+                const actionBtn = event.target.closest('button[data-action]');
+                if (actionBtn) {
+                    event.stopPropagation();
+                    const action = actionBtn.dataset.action;
+                    const id = Number(actionBtn.dataset.id);
+                    const wordObj = state.words.find(w => w.id === id);
+                    if (!wordObj) return;
+
+                    if (action === 'star') {
+                        wordObj.starred = !wordObj.starred;
+                        renderFullList();
+                        showToast(wordObj.starred ? `已将「${wordObj.meaning || wordObj.word}」加入易错重听` : '已取消易错标记');
+                    } else if (action === 'reveal') {
+                        wordObj.revealed = !wordObj.revealed;
+                        renderFullList();
+                    }
+                    return;
+                }
+
+                const card = event.target.closest('article[data-word-id]');
+                if (!card) return;
+
+                if (state.isAutoPlaying) {
+                    stopAutoPlay(false);
+                }
+
+                const id = Number(card.dataset.wordId);
+                const wordObj = state.words.find(w => w.id === id);
+                if (wordObj) {
+                    speakWord(wordObj);
+                }
+            });
+
+            // 键盘无障碍触发
+            dom.wordGrid.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    const card = event.target.closest('article[data-word-id]');
+                    if (card) {
+                        event.preventDefault();
+                        card.click();
+                    }
+                }
+            });
+
+            // 一键测试声音
+            dom.btnTestSound.addEventListener('click', () => {
+                if (state.isAutoPlaying) stopAutoPlay(false);
+                playGentleChime();
+                const sampleWord = state.words[0] || { id: 0, word: 'hello' };
+                showDiagnostic('info', `正在试听「${sampleWord.word}」...`);
+
+                speakWord(sampleWord, {
+                    skipCount: true,
+                    onPlaying: (usedEngine) => {
+                        const engineLabels = {
+                            youdao: '词典真人 MP3',
+                            backup: '备用在线语音',
+                            speech: '系统语音引擎'
+                        };
+                        showDiagnostic(
+                            'success',
+                            `音频播放正常（当前引擎：${engineLabels[usedEngine] || usedEngine}）。如果仍听不到，请检查 iPhone 左侧静音拨片是否拨在静音档，并按音量+调大音量。`
+                        );
+                    }
+                });
+            });
+
+            // 关闭诊断提示条
+            dom.btnCloseDiag.addEventListener('click', () => {
+                dom.diagnosticBanner.classList.add('hidden');
+            });
+
+            // 切换口音：美音 / 英音
+            dom.btnAccentUS.addEventListener('click', () => {
+                state.accent = 'en-US';
+                dom.btnAccentUS.className = 'px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all bg-white text-teal-700 shadow-sm cursor-pointer';
+                dom.btnAccentGB.className = 'px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-500 hover:text-slate-700 cursor-pointer';
+                showToast('已切换为美式发音 (US)');
+            });
+
+            dom.btnAccentGB.addEventListener('click', () => {
+                state.accent = 'en-GB';
+                dom.btnAccentGB.className = 'px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all bg-white text-teal-700 shadow-sm cursor-pointer';
+                dom.btnAccentUS.className = 'px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-500 hover:text-slate-700 cursor-pointer';
+                showToast('已切换为英式发音 (UK)');
+            });
+
+            // 切换语速：慢速 / 正常
+            dom.btnSpeedSlow.addEventListener('click', () => {
+                state.speedMode = 'slow';
+                dom.btnSpeedSlow.className = 'px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all bg-white text-teal-700 shadow-sm cursor-pointer';
+                dom.btnSpeedNormal.className = 'px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-500 hover:text-slate-700 cursor-pointer';
+                applyAudioRate();
+                showToast('已切换为慢速朗读（清晰易听写）');
+            });
+
+            dom.btnSpeedNormal.addEventListener('click', () => {
+                state.speedMode = 'normal';
+                dom.btnSpeedNormal.className = 'px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all bg-white text-teal-700 shadow-sm cursor-pointer';
+                dom.btnSpeedSlow.className = 'px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all text-slate-500 hover:text-slate-700 cursor-pointer';
+                applyAudioRate();
+                showToast('已切换为正常语速');
+            });
+
+            // 切换发音引擎
+            dom.btnEngineYoudao.addEventListener('click', () => {
+                state.engine = 'youdao';
+                updateEngineButtonsUI();
+                showToast('已切换为：词典真人发音（推荐）');
+            });
+
+            dom.btnEngineBackup.addEventListener('click', () => {
+                state.engine = 'backup';
+                updateEngineButtonsUI();
+                showToast('已切换为：备用在线发音');
+            });
+
+            dom.btnEngineSpeech.addEventListener('click', () => {
+                state.engine = 'speech';
+                updateEngineButtonsUI();
+                showToast('已切换为：浏览器系统语音');
+            });
+
+            // 隐藏/显示英文拼写
+            dom.btnToggleMask.addEventListener('click', () => {
+                state.maskEnglish = !state.maskEnglish;
+                if (!state.maskEnglish) {
+                    state.words.forEach(w => { w.revealed = false; });
+                }
+                if (state.maskEnglish) {
+                    dom.btnToggleMask.className = 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-semibold bg-amber-100 text-amber-800 hover:bg-amber-200/80 active:scale-95 transition-all cursor-pointer';
+                    dom.textMask.textContent = '显示英文';
+                    showToast('已隐藏英文拼写，方便孩子防偷看听写');
+                } else {
+                    dom.btnToggleMask.className = 'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200/80 active:scale-95 transition-all cursor-pointer';
+                    dom.textMask.textContent = '隐藏英文';
+                    showToast('已显示全部英文拼写');
+                }
+                renderFullList();
+            });
+
+            // 随机打乱单词顺序（Fisher-Yates 算法）
+            dom.btnShuffle.addEventListener('click', () => {
+                if (state.isAutoPlaying) stopAutoPlay(false);
+                for (let i = state.words.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [state.words[i], state.words[j]] = [state.words[j], state.words[i]];
+                }
+                renderFullList();
+                showToast('🔀 已随机打乱单词顺序');
+            });
+
+            // 自动连续报听写
+            dom.btnAutoPlay.addEventListener('click', () => {
+                if (state.isAutoPlaying) {
+                    stopAutoPlay(false);
+                    showToast('已停止自动连读');
+                } else {
+                    startAutoPlay();
+                }
+            });
+
+            dom.btnStopAutoBanner.addEventListener('click', () => {
+                stopAutoPlay(false);
+                showToast('已停止自动连读');
+            });
+
+            // 筛选：全部 / 易错重听
+            dom.btnFilterAll.addEventListener('click', () => {
+                if (state.isAutoPlaying) stopAutoPlay(false);
+                state.filter = 'all';
+                renderFullList();
+            });
+
+            dom.btnFilterStarred.addEventListener('click', () => {
+                if (state.isAutoPlaying) stopAutoPlay(false);
+                state.filter = 'starred';
+                renderFullList();
+            });
+
+            dom.btnBackToAll.addEventListener('click', () => {
+                state.filter = 'all';
+                renderFullList();
+            });
+
+            // 重置计数
+            dom.btnReset.addEventListener('click', () => {
+                if (state.isAutoPlaying) stopAutoPlay(false);
+                state.words.forEach(w => { w.readCount = 0; });
+                updateCardStatesOnly();
+                showToast('已清零所有朗读计数');
+            });
+
+            // 导入新词面板交互
+            dom.btnOpenImport.addEventListener('click', toggleImportPanel);
+            dom.btnCloseImport.addEventListener('click', closeImportPanel);
+            dom.btnCancelImport.addEventListener('click', closeImportPanel);
+
+            dom.importTextarea.addEventListener('input', updateImportPreview);
+            dom.importTextarea.addEventListener('change', updateImportPreview);
+            dom.importTextarea.addEventListener('paste', () => {
+                setTimeout(updateImportPreview, 50);
+            });
+
+            dom.btnClearImport.addEventListener('click', () => {
+                dom.importTextarea.value = '';
+                updateImportPreview();
+                dom.importTextarea.focus();
+            });
+
+            dom.btnFillSample.addEventListener('click', () => {
+                dom.importTextarea.value = [
+                    'planet，n.，行星',
+                    'gravity，n.，重力',
+                    'explore，v.，探索',
+                    'oxygen，n.，氧气',
+                    'astronaut，n.，宇航员',
+                    'telescope，n.，望远镜'
+                ].join('\n');
+                updateImportPreview();
+            });
+
+            dom.btnConfirmImport.addEventListener('click', applyImportedWords);
+
+            document.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape' && state.isImportOpen) {
+                    closeImportPanel();
+                }
+            });
+        }
+
+        /**
+         * ==========================================
+         * 10. 页面初始化（兼容 DOMContentLoaded 已触发的环境）
+         * ==========================================
+         */
+        let initialized = false;
+
+        function init() {
+            if (initialized) return;
+            initialized = true;
+
+            try {
+                loadVoices();
+                if ('speechSynthesis' in window && typeof window.speechSynthesis.onvoiceschanged !== 'undefined') {
+                    window.speechSynthesis.onvoiceschanged = loadVoices;
+                }
+                bindEvents();
+                updateEngineButtonsUI();
+                renderFullList();
+            } catch (err) {
+                console.error('页面初始化失败:', err);
+                showDiagnostic('warning', '页面初始化遇到异常，请重新刷新预览。');
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    </script>
+</body>
+</html>
